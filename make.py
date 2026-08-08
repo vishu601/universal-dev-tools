@@ -1,84 +1,186 @@
 import os
 
-files = os.listdir('.')
-exts = [os.path.splitext(f)[1] for f in files]
+# Poora project scan karo
+all_files_recursive = []
+for root, dirs, filenames in os.walk('.'):
+    for f in filenames:
+        all_files_recursive.append(f)
 
-lang, port, docker = "Generic", "8080", "FROM ubuntu:latest\nWORKDIR /app\nCOPY . /app"
+exts = [os.path.splitext(f)[1] for f in all_files_recursive]
 
-# 1. Language Detection
-if "manage.py" in files or ".py" in exts:
-    lang, port, docker = "Python (Django)", "8000", 'FROM python:3.10\nWORKDIR /app\nCOPY . /app\nRUN pip install -r requirements.txt\nCMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]'
-elif "artisan" in files or ".php" in exts:
-    lang, port, docker = "PHP (Laravel)", "8000", 'FROM php:8.2-apache\nWORKDIR /var/www/html\nCOPY . /var/www/html\nEXPOSE 8000\nCMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]'
-elif "package.json" in files or ".js" in exts:
-    lang, port, docker = "Node.js", "3000", 'FROM node:18\nWORKDIR /app\nCOPY package*.json ./\nRUN npm install\nCOPY . .\nEXPOSE 3000\nCMD ["npm", "start"]'
+# Defaults
+lang = "Generic"
+port = "8080"
+db_type = None
+dockerfile_content = ""
+build_steps = ""
 
-# 2. Dockerfile Banao
-open("Dockerfile", "w").write(docker)
+# 1. Project Scan & Language Detection
+if "manage.py" in all_files_recursive or any(e == '.py' for e in exts):
+    lang = "Python (Django/Flask)"
+    port = "8000"
+    db_type = "postgres"
+    dockerfile_content = """FROM python:3.10-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . /app
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+"""
+    build_steps = """    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.10'
+    - name: Install Dependencies
+      run: pip install -r requirements.txt
+"""
 
-# 3. Docker-Compose Banao (Local testing & restart policy ke sath)
-compose = f"""version: '3.8'
+elif "pom.xml" in all_files_recursive or "build.gradle" in all_files_recursive:
+    lang = "Java (Spring Boot)"
+    port = "8080"
+    db_type = "mysql"
+    dockerfile_content = """FROM maven:3.8.4-openjdk-17 AS build
+WORKDIR /app
+COPY . .
+RUN mvn clean package -DskipTests
+
+FROM openjdk:17-jdk-slim
+WORKDIR /app
+COPY --from=build /app/target/*.jar app.jar
+EXPOSE 8080
+CMD ["java", "-jar", "app.jar"]
+"""
+    build_steps = """    - name: Set up JDK 17
+      uses: actions/setup-java@v3
+      with:
+        distribution: 'temurin'
+        java-version: '17'
+    - name: Build with Maven
+      run: mvn clean install
+"""
+
+elif "package.json" in all_files_recursive:
+    lang = "Node.js"
+    port = "3000"
+    db_type = "mongodb"
+    dockerfile_content = """FROM node:18-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm install
+COPY . .
+EXPOSE 3000
+CMD ["npm", "start"]
+"""
+    build_steps = """    - name: Set up Node.js
+      uses: actions/setup-node@v3
+      with:
+        node-version: '18'
+    - name: Install dependencies
+      run: npm install
+"""
+
+elif "artisan" in all_files_recursive or any(e == '.php' for e in exts):
+    lang = "PHP (Laravel)"
+    port = "8000"
+    db_type = "mysql"
+    dockerfile_content = """FROM php:8.2-apache
+WORKDIR /var/www/html
+COPY . /var/www/html
+EXPOSE 8000
+CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+"""
+    build_steps = """    - name: Set up PHP
+      uses: shivammathur/setup-php@v2
+      with:
+        php-version: '8.2'
+    - name: Install Composer dependencies
+      run: composer install
+"""
+
+else:
+    lang = "Generic Web App"
+    port = "80"
+    db_type = None
+    dockerfile_content = """FROM nginx:alpine
+COPY . /usr/share/nginx/html
+EXPOSE 80
+"""
+    build_steps = """    - name: Basic Build Check
+      run: echo "Generic project scanned."
+"""
+
+# 2. Database Configuration for Docker-Compose
+db_service_compose = ""
+db_env_vars = ""
+volumes_section = ""
+
+if db_type == "postgres":
+    db_service_compose = """  db:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: mydb
+      POSTGRES_USER: myuser
+      POSTGRES_PASSWORD: mypassword
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+"""
+    db_env_vars = """      - DATABASE_URL=postgres://myuser:mypassword@db:5432/mydb"""
+    volumes_section = "\nvolumes:\n  pgdata:\n"
+elif db_type == "mysql":
+    db_service_compose = """  db:
+    image: mysql:8.0
+    restart: always
+    environment:
+      MYSQL_DATABASE: mydb
+      MYSQL_ROOT_PASSWORD: rootpassword
+    volumes:
+      - mysqldata:/var/lib/mysql
+"""
+    db_env_vars = """      - DB_HOST=db
+      - DB_NAME=mydb
+"""
+    volumes_section = "\nvolumes:\n  mysqldata:\n"
+elif db_type == "mongodb":
+    db_service_compose = """  db:
+    image: mongo:6.0
+    restart: always
+    environment:
+      MONGO_INITDB_DATABASE: mydb
+    volumes:
+      - mongodata:/var/lib/mongodb
+"""
+    db_env_vars = """      - MONGO_URI=mongodb://db:27017/mydb"""
+    volumes_section = "\nvolumes:\n  mongodata:\n"
+
+# --- FILE 1: Dockerfile ---
+open("Dockerfile", "w").write(dockerfile_content)
+
+# --- FILE 2: docker-compose.yml (Web + DB) ---
+depends_on_section = "    depends_on:\n      - db" if db_type else ""
+db_env_section = f"    environment:\n{db_env_vars}" if db_env_vars else ""
+
+compose_content = f"""version: '3.8'
 services:
   web:
     build: .
     ports:
       - "{port}:{port}"
     restart: always
+{db_env_section}
+{depends_on_section}
+
+{db_service_compose}
+{volumes_section}
 """
-open("docker-compose.yml", "w").write(compose)
+open("docker-compose.yml", "w").write(compose_content)
 
-# 4. Kubernetes Folder aur Files Banao (`k8s/`)
-k8s_dir = "k8s"
-if not os.path.exists(k8s_dir):
-    os.makedirs(k8s_dir)
-
-deployment_yaml = f"""apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: student-fees-deployment
-  labels:
-    app: web
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: web
-  template:
-    metadata:
-      labels:
-        app: web
-    spec:
-      containers:
-      - name: web
-        image: student-fees-app:latest
-        imagePullPolicy: Never
-        ports:
-        - containerPort: {port}
-        restartPolicy: Always
-"""
-open(os.path.join(k8s_dir, "deployment.yaml"), "w").write(deployment_yaml)
-
-service_yaml = f"""apiVersion: v1
-kind: Service
-metadata:
-  name: student-fees-service
-spec:
-  selector:
-    app: web
-  ports:
-    - protocol: TCP
-      port: 80
-      targetPort: {port}
-  type: NodePort
-"""
-open(os.path.join(k8s_dir, "service.yaml"), "w").write(service_yaml)
-
-# 5. GitHub Actions CI/CD Pipeline Banao (.github/workflows/deploy.yml)
+# --- FILE 3: CI/CD Pipeline (.github/workflows/deploy.yml) ---
 gh_dir = ".github/workflows"
 if not os.path.exists(gh_dir):
     os.makedirs(gh_dir)
 
-cicd_yaml = f"""name: CI/CD Pipeline ({lang})
+cicd_content = f"""name: CI/CD Pipeline ({lang})
 
 on:
   push:
@@ -88,24 +190,20 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout Code
+    - name: Checkout Source Code
       uses: actions/checkout@v3
 
-    - name: Set up Environment
-      uses: actions/setup-python@v4
-      with:
-        python-version: '3.10'
-
-    - name: Build Docker Image
-      run: docker build -t student-fees-app:latest .
-
-    - name: Run Smoke Tests
+{build_steps}
+    - name: Build and Run Docker Compose Stack
       run: |
-        echo "Running automated checks for {lang} project..."
-        docker-compose up -d
-        echo "Container is up and running successfully!"
+        echo "Starting Web and Database containers for {lang}..."
+        docker compose up --build -d
+        docker ps
 """
-open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_yaml)
+open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! {lang} project detected.")
-print("📁 Generated: Dockerfile, docker-compose.yml, k8s/ files, and .github/workflows/deploy.yml (CI/CD)")
+print(f"🔥 Success! Project Scanned: {lang}")
+print("📁 Generated Files:")
+print("  1. Dockerfile")
+print("  2. docker-compose.yml (Web + DB)")
+print("  3. .github/workflows/deploy.yml (CI/CD)")
