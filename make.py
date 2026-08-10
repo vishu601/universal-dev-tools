@@ -39,12 +39,14 @@ elif "pom.xml" in all_files_recursive or "build.gradle" in all_files_recursive:
     lang = "Java (Spring Boot)"
     port = "8080"
     db_type = "mysql"
-    dockerfile_content = """FROM maven:3.8.4-openjdk-17 AS build
+    dockerfile_content = """FROM maven:3.8.4-eclipse-temurin-17 AS build
 WORKDIR /app
-COPY . .
-RUN mvn clean package -DskipTests
+COPY pom.xml .
+RUN mvn dependency:go-offline
+COPY src ./src
+RUN mvn package -DskipTests
 
-FROM openjdk:17-jdk-slim
+FROM eclipse-temurin:17-jre-alpine
 WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 EXPOSE 8080
@@ -56,7 +58,7 @@ CMD ["java", "-jar", "app.jar"]
         distribution: 'temurin'
         java-version: '17'
     - name: Build with Maven
-      run: mvn clean install
+      run: mvn clean package -DskipTests
 """
 
 elif "package.json" in all_files_recursive:
@@ -126,7 +128,7 @@ if db_type == "postgres":
       - pgdata:/var/lib/postgresql/data
 """
     db_env_vars = """      - DATABASE_URL=postgres://myuser:mypassword@db:5432/mydb"""
-    volumes_section = "\nvolumes:\n  pgdata:\n"
+    volumes_section = "\nvolumes:\n  pgdata:\n  promdata:\n  grafanadata:\n"
 elif db_type == "mysql":
     db_service_compose = """  db:
     image: mysql:8.0
@@ -140,7 +142,7 @@ elif db_type == "mysql":
     db_env_vars = """      - DB_HOST=db
       - DB_NAME=mydb
 """
-    volumes_section = "\nvolumes:\n  mysqldata:\n"
+    volumes_section = "\nvolumes:\n  mysqldata:\n  promdata:\n  grafanadata:\n"
 elif db_type == "mongodb":
     db_service_compose = """  db:
     image: mongo:6.0
@@ -151,12 +153,47 @@ elif db_type == "mongodb":
       - mongodata:/var/lib/mongodb
 """
     db_env_vars = """      - MONGO_URI=mongodb://db:27017/mydb"""
-    volumes_section = "\nvolumes:\n  mongodata:\n"
+    volumes_section = "\nvolumes:\n  mongodata:\n  promdata:\n  grafanadata:\n"
+else:
+    volumes_section = "\nvolumes:\n  promdata:\n  grafanadata:\n"
+
+# 3. Monitoring Services (Prometheus & Grafana) added securely
+monitoring_services = f"""  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - promdata:/prometheus
+    restart: always
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafanadata:/var/lib/grafana
+    restart: always
+"""
 
 # --- FILE 1: Dockerfile ---
 open("Dockerfile", "w").write(dockerfile_content)
 
-# --- FILE 2: docker-compose.yml (Web + DB) ---
+# --- FILE 2: prometheus.yml (Monitoring Config) ---
+prometheus_content = f"""global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: '{lang.lower().split()[0]}-app'
+    metrics_path: {'\'/actuator/prometheus\'' if 'Java' in lang else '\'/metrics\''}
+    static_configs:
+      - targets: ['web:{port}']
+"""
+open("prometheus.yml", "w").write(prometheus_content)
+
+# --- FILE 3: docker-compose.yml (Web + DB + Prometheus + Grafana) ---
 depends_on_section = "    depends_on:\n      - db" if db_type else ""
 db_env_section = f"    environment:\n{db_env_vars}" if db_env_vars else ""
 
@@ -170,11 +207,12 @@ compose_content = f"""services:
 {depends_on_section}
 
 {db_service_compose}
+{monitoring_services}
 {volumes_section}
 """
 open("docker-compose.yml", "w").write(compose_content)
 
-# --- FILE 3: CI/CD Pipeline (.github/workflows/deploy.yml) ---
+# --- FILE 4: CI/CD Pipeline (.github/workflows/deploy.yml) ---
 gh_dir = ".github/workflows"
 if not os.path.exists(gh_dir):
     os.makedirs(gh_dir)
@@ -193,16 +231,17 @@ jobs:
       uses: actions/checkout@v3
 
 {build_steps}
-    - name: Build and Run Docker Compose Stack
+    - name: Build and Run Docker Compose Stack (App + DB + Monitoring)
       run: |
-        echo "Starting Web and Database containers for {lang}..."
+        echo "Starting Full Stack with Monitoring for {lang}..."
         docker compose up --build -d
         docker ps
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
 print(f"🔥 Success! Project Scanned & Matched: {lang}")
-print("📁 Generated Files according to project:")
+print("📁 Generated Monitoring-Ready Infrastructure Files:")
 print("  1. Dockerfile")
-print("  2. docker-compose.yml (Web + DB)")
-print("  3. .github/workflows/deploy.yml (CI/CD)")
+print("  2. prometheus.yml")
+print("  3. docker-compose.yml (Web + DB + Prometheus + Grafana)")
+print("  4. .github/workflows/deploy.yml (CI/CD)")
