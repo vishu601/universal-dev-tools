@@ -160,8 +160,7 @@ open("Dockerfile", "w").write(dockerfile_content)
 depends_on_section = "    depends_on:\n      - db" if db_type else ""
 db_env_section = f"    environment:\n{db_env_vars}" if db_env_vars else ""
 
-compose_content = f"""version: '3.8'
-services:
+compose_content = f"""services:
   web:
     build: .
     ports:
@@ -202,8 +201,8 @@ jobs:
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! Project Scanned: {lang}")
-print("📁 Generated Files:")
+print(f"🔥 Success! Project Scanned & Matched: {lang}")
+print("📁 Generated Files according to project:")
 print("  1. Dockerfile")
 print("  2. docker-compose.yml (Web + DB)")
 print("  3. .github/workflows/deploy.yml (CI/CD)")
