@@ -81,24 +81,6 @@ CMD ["npm", "start"]
       run: npm install
 """
 
-elif "artisan" in all_files_recursive or any(e == '.php' for e in exts):
-    lang = "PHP (Laravel)"
-    port = "8000"
-    db_type = "mysql"
-    dockerfile_content = """FROM php:8.2-apache
-WORKDIR /var/www/html
-COPY . /var/www/html
-EXPOSE 8000
-CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
-"""
-    build_steps = """    - name: Set up PHP
-      uses: shivammathur/setup-php@v2
-      with:
-        php-version: '8.2'
-    - name: Install Composer dependencies
-      run: composer install
-"""
-
 else:
     lang = "Generic Web App"
     port = "80"
@@ -114,8 +96,6 @@ EXPOSE 80
 # 2. Database Configuration for Docker-Compose
 db_service_compose = ""
 db_env_vars = ""
-volumes_section = ""
-
 if db_type == "postgres":
     db_service_compose = """  db:
     image: postgres:15-alpine
@@ -127,8 +107,7 @@ if db_type == "postgres":
     volumes:
       - pgdata:/var/lib/postgresql/data
 """
-    db_env_vars = """      - DATABASE_URL=postgres://myuser:mypassword@db:5432/mydb"""
-    volumes_section = "\nvolumes:\n  pgdata:\n  promdata:\n  grafanadata:\n"
+    db_env_vars = "      - DATABASE_URL=postgres://myuser:mypassword@db:5432/mydb"
 elif db_type == "mysql":
     db_service_compose = """  db:
     image: mysql:8.0
@@ -139,10 +118,7 @@ elif db_type == "mysql":
     volumes:
       - mysqldata:/var/lib/mysql
 """
-    db_env_vars = """      - DB_HOST=db
-      - DB_NAME=mydb
-"""
-    volumes_section = "\nvolumes:\n  mysqldata:\n  promdata:\n  grafanadata:\n"
+    db_env_vars = "      - DB_HOST=db\n      - DB_NAME=mydb"
 elif db_type == "mongodb":
     db_service_compose = """  db:
     image: mongo:6.0
@@ -152,12 +128,18 @@ elif db_type == "mongodb":
     volumes:
       - mongodata:/var/lib/mongodb
 """
-    db_env_vars = """      - MONGO_URI=mongodb://db:27017/mydb"""
-    volumes_section = "\nvolumes:\n  mongodata:\n  promdata:\n  grafanadata:\n"
-else:
-    volumes_section = "\nvolumes:\n  promdata:\n  grafanadata:\n"
+    db_env_vars = "      - MONGO_URI=mongodb://db:27017/mydb"
 
-# 3. Monitoring Services (Prometheus & Grafana) added securely
+volumes_section = """
+volumes:
+  pgdata:
+  mysqldata:
+  mongodata:
+  promdata:
+  grafanadata:
+"""
+
+# 3. Monitoring Services (Prometheus & Grafana)
 monitoring_services = f"""  prometheus:
     image: prom/prometheus:latest
     container_name: prometheus
@@ -181,19 +163,18 @@ monitoring_services = f"""  prometheus:
 # --- FILE 1: Dockerfile ---
 open("Dockerfile", "w").write(dockerfile_content)
 
-# --- FILE 2: prometheus.yml (Monitoring Config) ---
+# --- FILE 2: prometheus.yml ---
 prometheus_content = f"""global:
   scrape_interval: 5s
 
 scrape_configs:
-  - job_name: '{lang.lower().split()[0]}-app'
-    metrics_path: {'\'/actuator/prometheus\'' if 'Java' in lang else '\'/metrics\''}
+  - job_name: 'app-metrics'
     static_configs:
       - targets: ['web:{port}']
 """
 open("prometheus.yml", "w").write(prometheus_content)
 
-# --- FILE 3: docker-compose.yml (Web + DB + Prometheus + Grafana) ---
+# --- FILE 3: docker-compose.yml ---
 depends_on_section = "    depends_on:\n      - db" if db_type else ""
 db_env_section = f"    environment:\n{db_env_vars}" if db_env_vars else ""
 
@@ -212,7 +193,49 @@ compose_content = f"""services:
 """
 open("docker-compose.yml", "w").write(compose_content)
 
-# --- FILE 4: CI/CD Pipeline (.github/workflows/deploy.yml) ---
+# --- FILE 4: Kubernetes Manifests (k8s folder) ---
+k8s_dir = "k8s"
+if not os.path.exists(k8s_dir):
+    os.makedirs(k8s_dir)
+
+k8s_deployment = f"""apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-deployment
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+    spec:
+      containers:
+      - name: web
+        image: my-app-image:latest
+        ports:
+        - containerPort: {port}
+"""
+open(os.path.join(k8s_dir, "deployment.yml"), "w").write(k8s_deployment)
+
+k8s_service = f"""apiVersion: v1
+kind: Service
+metadata:
+  name: app-service
+spec:
+  type: NodePort
+  selector:
+    app: web-app
+  ports:
+    - port: {port}
+      targetPort: {port}
+      nodePort: 30001
+"""
+open(os.path.join(k8s_dir, "service.yml"), "w").write(k8s_service)
+
+# --- FILE 5: CI/CD Pipeline (.github/workflows/deploy.yml) ---
 gh_dir = ".github/workflows"
 if not os.path.exists(gh_dir):
     os.makedirs(gh_dir)
@@ -231,17 +254,17 @@ jobs:
       uses: actions/checkout@v3
 
 {build_steps}
-    - name: Build and Run Docker Compose Stack (App + DB + Monitoring)
+    - name: Build Docker Stack
       run: |
-        echo "Starting Full Stack with Monitoring for {lang}..."
         docker compose up --build -d
         docker ps
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! Project Scanned & Matched: {lang}")
-print("📁 Generated Monitoring-Ready Infrastructure Files:")
+print(f"🔥 Success! Full Stack Automation Generated for: {lang}")
+print("📁 Files Created:")
 print("  1. Dockerfile")
 print("  2. prometheus.yml")
 print("  3. docker-compose.yml (Web + DB + Prometheus + Grafana)")
-print("  4. .github/workflows/deploy.yml (CI/CD)")
+print("  4. k8s/deployment.yml & k8s/service.yml (Kubernetes)")
+print("  5. .github/workflows/deploy.yml (CI/CD)")
