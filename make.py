@@ -15,16 +15,22 @@ db_type = None
 dockerfile_content = ""
 build_steps = ""
 
-# 1. Project Scan & Language Detection
+# 1. Project Scan & Language Detection (Optimized for Small Image Size)
 if "manage.py" in all_files_recursive or any(e == '.py' for e in exts):
     lang = "Python (Django/Flask)"
     port = "8000"
     db_type = "postgres"
-    dockerfile_content = """FROM python:3.10-slim
+    # Optimized Multi-stage Python Dockerfile (Kam MB ke liye)
+    dockerfile_content = """FROM python:3.10-slim AS builder
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --user -r requirements.txt
+
+FROM python:3.10-slim
+WORKDIR /app
+COPY --from=builder /root/.local /root/.local
 COPY . /app
+ENV PATH=/root/.local/bin:$PATH
 CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 """
     build_steps = """    - name: Set up Python
@@ -39,7 +45,8 @@ elif "pom.xml" in all_files_recursive or "build.gradle" in all_files_recursive:
     lang = "Java (Spring Boot)"
     port = "8080"
     db_type = "mysql"
-    dockerfile_content = """FROM maven:3.8.4-eclipse-temurin-17 AS build
+    # Multi-stage Java Dockerfile (Heavy maven build alag, lightweight JRE alpine alag)
+    dockerfile_content = """FROM maven:3.8.4-openjdk-17-slim AS build
 WORKDIR /app
 COPY pom.xml .
 RUN mvn dependency:go-offline
@@ -65,10 +72,11 @@ elif "package.json" in all_files_recursive:
     lang = "Node.js"
     port = "3000"
     db_type = "mongodb"
+    # Lightweight Alpine Node.js Dockerfile
     dockerfile_content = """FROM node:18-alpine
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN npm ci --only=production
 COPY . .
 EXPOSE 3000
 CMD ["npm", "start"]
@@ -110,7 +118,7 @@ if db_type == "postgres":
     db_env_vars = "      - DATABASE_URL=postgres://myuser:mypassword@db:5432/mydb"
 elif db_type == "mysql":
     db_service_compose = """  db:
-    image: mysql:8.0
+    image: mysql:8.0-slim
     restart: always
     environment:
       MYSQL_DATABASE: mydb
@@ -162,6 +170,19 @@ monitoring_services = f"""  prometheus:
 
 # --- FILE 1: Dockerfile ---
 open("Dockerfile", "w").write(dockerfile_content)
+
+# --- EXTRA: .dockerignore (Faltu ki files Docker mein jaane se rokne ke liye taaki size aur kam rahe) ---
+dockerignore_content = """venv/
+__pycache__/
+.git/
+.github/
+k8s/
+*.pyc
+.env
+node_modules/
+target/
+"""
+open(".dockerignore", "w").write(dockerignore_content)
 
 # --- FILE 2: prometheus.yml ---
 prometheus_content = f"""global:
@@ -215,6 +236,7 @@ spec:
       containers:
       - name: web
         image: my-app-image:latest
+        imagePullPolicy: IfNotPresent
         ports:
         - containerPort: {port}
 """
@@ -261,10 +283,11 @@ jobs:
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! Full Stack Automation Generated for: {lang}")
-print("📁 Files Created:")
-print("  1. Dockerfile")
-print("  2. prometheus.yml")
-print("  3. docker-compose.yml (Web + DB + Prometheus + Grafana)")
-print("  4. k8s/deployment.yml & k8s/service.yml (Kubernetes)")
-print("  5. .github/workflows/deploy.yml (CI/CD)")
+print(f"🔥 Success! Optimized Full Stack Automation Generated for: {lang}")
+print("📁 Files Created (with lightweight size optimization):")
+print("  1. Dockerfile (Slim/Alpine Multi-stage)")
+print("  2. .dockerignore (To exclude heavy unneeded local files)")
+print("  3. prometheus.yml")
+print("  4. docker-compose.yml")
+print("  5. k8s/deployment.yml & k8s/service.yml")
+print("  6. .github/workflows/deploy.yml")
