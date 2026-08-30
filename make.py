@@ -15,24 +15,25 @@ db_type = None
 dockerfile_content = ""
 build_steps = ""
 
-# 1. Project Scan & Language Detection (Ultra-Optimized & Minimal MB)
+# 1. Project Scan & Language Detection (Sabhi ke liye Slim/Lightweight Images)
 if "manage.py" in all_files_recursive or any(e == '.py' for e in exts):
     lang = "Python (Django/Flask)"
     port = "8000"
     db_type = "postgres"
-    # Multi-stage python build: Size reduction masterclass
-    dockerfile_content = """FROM python:3.10-alpine AS builder
+    # Python Slim Multi-Stage Dockerfile (Low Size)
+    dockerfile_content = """FROM python:3.10-slim AS builder
 WORKDIR /app
-RUN apk add --no-cache gcc musl-dev libpq-dev
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 RUN pip install --no-cache-dir --user -r requirements.txt
 
-FROM python:3.10-alpine
+FROM python:3.10-slim
 WORKDIR /app
-RUN apk add --no-cache libpq
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /root/.local /root/.local
 COPY . /app
 ENV PATH=/root/.local/bin:$PATH
+EXPOSE 8000
 CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 """
     build_steps = """    - name: Set up Python
@@ -47,6 +48,7 @@ elif "pom.xml" in all_files_recursive or "build.gradle" in all_files_recursive:
     lang = "Java (Spring Boot)"
     port = "8080"
     db_type = "mysql"
+    # Java Slim/Alpine Multi-Stage Dockerfile
     dockerfile_content = """FROM maven:3.8.4-openjdk-17-slim AS build
 WORKDIR /app
 COPY pom.xml .
@@ -73,6 +75,7 @@ elif "package.json" in all_files_recursive:
     lang = "Node.js"
     port = "3000"
     db_type = "mongodb"
+    # Node.js Alpine Dockerfile
     dockerfile_content = """FROM node:18-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
@@ -107,7 +110,7 @@ EXPOSE 80
       run: echo "Generic project scanned."
 """
 
-# 2. Database Configuration for Docker-Compose (Monitoring completely removed for zero bloat)
+# 2. Database Configuration for Docker-Compose (Using Slim/Alpine DB images)
 db_service_compose = ""
 db_env_vars = ""
 if db_type == "postgres":
@@ -149,12 +152,12 @@ volumes:
   pgdata:
   mysqldata:
   mongodata:
-"""
+""" if db_type else ""
 
 # --- FILE 1: Dockerfile ---
 open("Dockerfile", "w").write(dockerfile_content)
 
-# --- FILE 2: .dockerignore (Sabse zaroori file jo faltoo ka data Docker mein jane se rokti hai) ---
+# --- FILE 2: .dockerignore (Taaki faltu ka kachra image mein na jaye) ---
 dockerignore_content = """venv/
 __pycache__/
 .git/
@@ -214,5 +217,5 @@ jobs:
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! Ultra-lightweight automation generated for: {lang}")
-print("📦 All heavy monitoring bloat removed. Image size will now be minimal.")
+print(f"🔥 Success! Slim & Optimized DevOps files generated automatically for: {lang}")
+print("📁 Created Files: Dockerfile, .dockerignore, docker-compose.yml, .github/workflows/deploy.yml")
