@@ -15,18 +15,24 @@ db_type = None
 dockerfile_content = ""
 build_steps = ""
 
-# 1. Project Scan & Language Detection (Ultra-Lightweight Alpine Images)
+# 1. Project Scan & Language Detection (Ultra-Optimized & Minimal MB)
 if "manage.py" in all_files_recursive or any(e == '.py' for e in exts):
     lang = "Python (Django/Flask)"
     port = "8000"
     db_type = "postgres"
-    # Using Alpine Linux for minimum possible size (< 50MB base)
-    dockerfile_content = """FROM python:3.10-alpine
+    # Multi-stage python build: Size reduction masterclass
+    dockerfile_content = """FROM python:3.10-alpine AS builder
 WORKDIR /app
 RUN apk add --no-cache gcc musl-dev libpq-dev
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --user -r requirements.txt
+
+FROM python:3.10-alpine
+WORKDIR /app
+RUN apk add --no-cache libpq
+COPY --from=builder /root/.local /root/.local
 COPY . /app
+ENV PATH=/root/.local/bin:$PATH
 CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 """
     build_steps = """    - name: Set up Python
@@ -67,10 +73,16 @@ elif "package.json" in all_files_recursive:
     lang = "Node.js"
     port = "3000"
     db_type = "mongodb"
-    dockerfile_content = """FROM node:18-alpine
+    dockerfile_content = """FROM node:18-alpine AS builder
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+
+FROM node:18-alpine
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --only=production
+COPY --from=builder /app/node_modules ./node_modules
 COPY . .
 EXPOSE 3000
 CMD ["npm", "start"]
@@ -95,7 +107,7 @@ EXPOSE 80
       run: echo "Generic project scanned."
 """
 
-# 2. Database Configuration for Docker-Compose
+# 2. Database Configuration for Docker-Compose (Monitoring completely removed for zero bloat)
 db_service_compose = ""
 db_env_vars = ""
 if db_type == "postgres":
@@ -123,7 +135,7 @@ elif db_type == "mysql":
     db_env_vars = "      - DB_HOST=db\n      - DB_NAME=mydb"
 elif db_type == "mongodb":
     db_service_compose = """  db:
-    image: mongo:6.0
+    image: mongo:6.0-alpine
     restart: always
     environment:
       MONGO_INITDB_DATABASE: mydb
@@ -137,24 +149,12 @@ volumes:
   pgdata:
   mysqldata:
   mongodata:
-  grafanadata:
-"""
-
-# 3. Grafana Monitoring
-monitoring_services = f"""  grafana:
-    image: grafana/grafana:latest
-    container_name: grafana
-    ports:
-      - "3000:3000"
-    volumes:
-      - grafanadata:/var/lib/grafana
-    restart: always
 """
 
 # --- FILE 1: Dockerfile ---
 open("Dockerfile", "w").write(dockerfile_content)
 
-# --- FILE 2: .dockerignore ---
+# --- FILE 2: .dockerignore (Sabse zaroori file jo faltoo ka data Docker mein jane se rokti hai) ---
 dockerignore_content = """venv/
 __pycache__/
 .git/
@@ -165,6 +165,7 @@ k8s/
 node_modules/
 target/
 .vscode/
+*.log
 """
 open(".dockerignore", "w").write(dockerignore_content)
 
@@ -182,55 +183,11 @@ compose_content = f"""services:
 {depends_on_section}
 
 {db_service_compose}
-{monitoring_services}
 {volumes_section}
 """
 open("docker-compose.yml", "w").write(compose_content)
 
-# --- FILE 4: Kubernetes Manifests (k8s folder) ---
-k8s_dir = "k8s"
-if not os.path.exists(k8s_dir):
-    os.makedirs(k8s_dir)
-
-k8s_deployment = f"""apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: app-deployment
-spec:
-  replicas: 2
-  selector:
-    matchLabels:
-      app: web-app
-  template:
-    metadata:
-      labels:
-        app: web-app
-    spec:
-      containers:
-      - name: web
-        image: my-app-image:latest
-        imagePullPolicy: IfNotPresent
-        ports:
-        - containerPort: {port}
-"""
-open(os.path.join(k8s_dir, "deployment.yml"), "w").write(k8s_deployment)
-
-k8s_service = f"""apiVersion: v1
-kind: Service
-metadata:
-  name: app-service
-spec:
-  type: NodePort
-  selector:
-    app: web-app
-  ports:
-    - port: {port}
-      targetPort: {port}
-      nodePort: 30001
-"""
-open(os.path.join(k8s_dir, "service.yml"), "w").write(k8s_service)
-
-# --- FILE 5: CI/CD Pipeline (.github/workflows/deploy.yml) ---
+# --- FILE 4: CI/CD Pipeline (.github/workflows/deploy.yml) ---
 gh_dir = ".github/workflows"
 if not os.path.exists(gh_dir):
     os.makedirs(gh_dir)
@@ -242,14 +199,14 @@ on:
     branches: [ main, master ]
 
 jobs:
-  build-and-test:
+  build-and-deploy:
     runs-on: ubuntu-latest
     steps:
     - name: Checkout Source Code
       uses: actions/checkout@v3
 
 {build_steps}
-    - name: Build Docker Stack
+    - name: Build and Run Docker Stack
       run: |
         docker compose build --no-cache
         docker compose up -d
@@ -257,4 +214,5 @@ jobs:
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! Switched to Alpine Linux base for ultra-low image size.")
+print(f"🔥 Success! Ultra-lightweight automation generated for: {lang}")
+print("📦 All heavy monitoring bloat removed. Image size will now be minimal.")
