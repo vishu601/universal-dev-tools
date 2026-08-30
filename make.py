@@ -15,22 +15,18 @@ db_type = None
 dockerfile_content = ""
 build_steps = ""
 
-# 1. Project Scan & Language Detection (Optimized for Small Image Size)
+# 1. Project Scan & Language Detection (Ultra-Lightweight Alpine Images)
 if "manage.py" in all_files_recursive or any(e == '.py' for e in exts):
     lang = "Python (Django/Flask)"
     port = "8000"
     db_type = "postgres"
-    # Optimized Multi-stage Python Dockerfile (Kam MB ke liye)
-    dockerfile_content = """FROM python:3.10-slim AS builder
+    # Using Alpine Linux for minimum possible size (< 50MB base)
+    dockerfile_content = """FROM python:3.10-alpine
 WORKDIR /app
+RUN apk add --no-cache gcc musl-dev libpq-dev
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
-
-FROM python:3.10-slim
-WORKDIR /app
-COPY --from=builder /root/.local /root/.local
+RUN pip install --no-cache-dir -r requirements.txt
 COPY . /app
-ENV PATH=/root/.local/bin:$PATH
 CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
 """
     build_steps = """    - name: Set up Python
@@ -45,7 +41,6 @@ elif "pom.xml" in all_files_recursive or "build.gradle" in all_files_recursive:
     lang = "Java (Spring Boot)"
     port = "8080"
     db_type = "mysql"
-    # Multi-stage Java Dockerfile (Heavy maven build alag, lightweight JRE alpine alag)
     dockerfile_content = """FROM maven:3.8.4-openjdk-17-slim AS build
 WORKDIR /app
 COPY pom.xml .
@@ -72,7 +67,6 @@ elif "package.json" in all_files_recursive:
     lang = "Node.js"
     port = "3000"
     db_type = "mongodb"
-    # Lightweight Alpine Node.js Dockerfile
     dockerfile_content = """FROM node:18-alpine
 WORKDIR /app
 COPY package*.json ./
@@ -143,22 +137,11 @@ volumes:
   pgdata:
   mysqldata:
   mongodata:
-  promdata:
   grafanadata:
 """
 
-# 3. Monitoring Services (Prometheus & Grafana)
-monitoring_services = f"""  prometheus:
-    image: prom/prometheus:latest
-    container_name: prometheus
-    ports:
-      - "9090:9090"
-    volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml
-      - promdata:/prometheus
-    restart: always
-
-  grafana:
+# 3. Grafana Monitoring
+monitoring_services = f"""  grafana:
     image: grafana/grafana:latest
     container_name: grafana
     ports:
@@ -171,7 +154,7 @@ monitoring_services = f"""  prometheus:
 # --- FILE 1: Dockerfile ---
 open("Dockerfile", "w").write(dockerfile_content)
 
-# --- EXTRA: .dockerignore (Faltu ki files Docker mein jaane se rokne ke liye taaki size aur kam rahe) ---
+# --- FILE 2: .dockerignore ---
 dockerignore_content = """venv/
 __pycache__/
 .git/
@@ -181,19 +164,9 @@ k8s/
 .env
 node_modules/
 target/
+.vscode/
 """
 open(".dockerignore", "w").write(dockerignore_content)
-
-# --- FILE 2: prometheus.yml ---
-prometheus_content = f"""global:
-  scrape_interval: 5s
-
-scrape_configs:
-  - job_name: 'app-metrics'
-    static_configs:
-      - targets: ['web:{port}']
-"""
-open("prometheus.yml", "w").write(prometheus_content)
 
 # --- FILE 3: docker-compose.yml ---
 depends_on_section = "    depends_on:\n      - db" if db_type else ""
@@ -278,16 +251,10 @@ jobs:
 {build_steps}
     - name: Build Docker Stack
       run: |
-        docker compose up --build -d
+        docker compose build --no-cache
+        docker compose up -d
         docker ps
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! Optimized Full Stack Automation Generated for: {lang}")
-print("📁 Files Created (with lightweight size optimization):")
-print("  1. Dockerfile (Slim/Alpine Multi-stage)")
-print("  2. .dockerignore (To exclude heavy unneeded local files)")
-print("  3. prometheus.yml")
-print("  4. docker-compose.yml")
-print("  5. k8s/deployment.yml & k8s/service.yml")
-print("  6. .github/workflows/deploy.yml")
+print(f"🔥 Success! Switched to Alpine Linux base for ultra-low image size.")
