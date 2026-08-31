@@ -1,26 +1,29 @@
 import os
 
-# Poora project scan karo
+print("🔍 Scanning project files...")
+
+# Poora project recursive scan karo
 all_files_recursive = []
 for root, dirs, filenames in os.walk('.'):
+    if '.git' in root or 'venv' in root or 'node_modules' in root or '__pycache__' in root:
+        continue
     for f in filenames:
         all_files_recursive.append(f)
 
 exts = [os.path.splitext(f)[1] for f in all_files_recursive]
 
 # Defaults
-lang = "Generic"
+lang = "Generic Web App"
 port = "8080"
 db_type = None
 dockerfile_content = ""
 build_steps = ""
 
-# 1. Project Scan & Language Detection (Sabhi ke liye Slim/Lightweight Images)
+# 1. Language Detection & Ultra-Slim Dockerfile Generation
 if "manage.py" in all_files_recursive or any(e == '.py' for e in exts):
     lang = "Python (Django/Flask)"
     port = "8000"
     db_type = "postgres"
-    # Python Slim Multi-Stage Dockerfile (Low Size)
     dockerfile_content = """FROM python:3.10-slim AS builder
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev && rm -rf /var/lib/apt/lists/*
@@ -48,7 +51,6 @@ elif "pom.xml" in all_files_recursive or "build.gradle" in all_files_recursive:
     lang = "Java (Spring Boot)"
     port = "8080"
     db_type = "mysql"
-    # Java Slim/Alpine Multi-Stage Dockerfile
     dockerfile_content = """FROM maven:3.8.4-openjdk-17-slim AS build
 WORKDIR /app
 COPY pom.xml .
@@ -75,7 +77,6 @@ elif "package.json" in all_files_recursive:
     lang = "Node.js"
     port = "3000"
     db_type = "mongodb"
-    # Node.js Alpine Dockerfile
     dockerfile_content = """FROM node:18-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
@@ -110,7 +111,9 @@ EXPOSE 80
       run: echo "Generic project scanned."
 """
 
-# 2. Database Configuration for Docker-Compose (Using Slim/Alpine DB images)
+print(f"🎯 Detected Project Language: {lang}")
+
+# 2. Database Configuration
 db_service_compose = ""
 db_env_vars = ""
 if db_type == "postgres":
@@ -147,17 +150,29 @@ elif db_type == "mongodb":
 """
     db_env_vars = "      - MONGO_URI=mongodb://db:27017/mydb"
 
+# 3. Volumes & Grafana Monitoring (Prometheus removed)
 volumes_section = """
 volumes:
   pgdata:
   mysqldata:
   mongodata:
-""" if db_type else ""
+  grafanadata:
+"""
+
+monitoring_services = """  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafanadata:/var/lib/grafana
+    restart: always
+"""
 
 # --- FILE 1: Dockerfile ---
 open("Dockerfile", "w").write(dockerfile_content)
 
-# --- FILE 2: .dockerignore (Taaki faltu ka kachra image mein na jaye) ---
+# --- FILE 2: .dockerignore ---
 dockerignore_content = """venv/
 __pycache__/
 .git/
@@ -186,11 +201,55 @@ compose_content = f"""services:
 {depends_on_section}
 
 {db_service_compose}
+{monitoring_services}
 {volumes_section}
 """
 open("docker-compose.yml", "w").write(compose_content)
 
-# --- FILE 4: CI/CD Pipeline (.github/workflows/deploy.yml) ---
+# --- FILE 4: Kubernetes Manifests (k8s folder) ---
+k8s_dir = "k8s"
+if not os.path.exists(k8s_dir):
+    os.makedirs(k8s_dir)
+
+k8s_deployment = f"""apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-deployment
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: web-app
+  template:
+    metadata:
+      labels:
+        app: web-app
+    spec:
+      containers:
+      - name: web
+        image: my-app-image:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: {port}
+"""
+open(os.path.join(k8s_dir, "deployment.yml"), "w").write(k8s_deployment)
+
+k8s_service = f"""apiVersion: v1
+kind: Service
+metadata:
+  name: app-service
+spec:
+  type: NodePort
+  selector:
+    app: web-app
+  ports:
+    - port: {port}
+      targetPort: {port}
+      nodePort: 30001
+"""
+open(os.path.join(k8s_dir, "service.yml"), "w").write(k8s_service)
+
+# --- FILE 5: CI/CD Pipeline (.github/workflows/deploy.yml) ---
 gh_dir = ".github/workflows"
 if not os.path.exists(gh_dir):
     os.makedirs(gh_dir)
@@ -217,5 +276,9 @@ jobs:
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print(f"🔥 Success! Slim & Optimized DevOps files generated automatically for: {lang}")
-print("📁 Created Files: Dockerfile, .dockerignore, docker-compose.yml, .github/workflows/deploy.yml")
+print("\n🔥 SUCCESS! Prometheus removed. Slim DevOps files generated successfully:")
+print("  ✔️ Dockerfile (Optimized Multi-Stage Slim)")
+print("  ✔️ .dockerignore")
+print("  ✔️ docker-compose.yml (Web + DB + Grafana)")
+print("  ✔️ k8s/deployment.yml & k8s/service.yml")
+print("  ✔️ .github/workflows/deploy.yml")
