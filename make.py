@@ -150,7 +150,7 @@ elif db_type == "mongodb":
 """
     db_env_vars = "      - MONGO_URI=mongodb://db:27017/mydb"
 
-# 3. Volumes & Grafana Monitoring (Prometheus removed)
+# 3. Volumes & Grafana Monitoring
 volumes_section = """
 volumes:
   pgdata:
@@ -276,7 +276,7 @@ jobs:
 """
 open(os.path.join(gh_dir, "deploy.yml"), "w").write(cicd_content)
 
-print("\n🔥 SUCCESS! Prometheus removed. Slim DevOps files generated successfully:")
+print("\n🔥 SUCCESS! Slim DevOps files generated successfully:")
 print("  ✔️ Dockerfile (Optimized Multi-Stage Slim)")
 print("  ✔️ .dockerignore")
 print("  ✔️ docker-compose.yml (Web + DB + Grafana)")
